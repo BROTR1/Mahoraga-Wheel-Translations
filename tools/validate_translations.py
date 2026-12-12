@@ -70,7 +70,13 @@ def check_pr(reference):
     if pr["changed_files"] < 1 or pr["changed_files"] > 30:
         raise ValueError("Expected 1–30 changed translation files")
     number = int(pr["number"])
-    files = api("/repos/" + repo + "/pulls/" + str(number) + "/files?per_page=100")
+    pr_path = "/repos/" + repo + "/pulls/" + str(number)
+    def require_same_revision():
+        latest = api(pr_path)
+        if latest["head"]["sha"] != pr["head"]["sha"] or latest["base"]["sha"] != pr["base"]["sha"] or latest["changed_files"] != pr["changed_files"]:
+            raise ValueError("Pull request changed during validation; rerun the check")
+    require_same_revision()
+    files = api(pr_path + "/files?per_page=100")
     if len(files) != pr["changed_files"]:
         raise ValueError("Changed file list is incomplete or PR changed during check")
     # Reject changes to workflows, scripts, docs, the reference, or non-locale paths.
@@ -91,6 +97,7 @@ def check_pr(reference):
         raw = base64.b64decode(item["content"])
         errors = validate(reference, parse(raw))
         all_errors.extend(name + ": " + e for e in errors)
+    require_same_revision()
     return all_errors
 
 def self_test():
@@ -104,7 +111,12 @@ def self_test():
         pass
     else:
         raise AssertionError("duplicate not rejected")
-    print("Self-tests passed")
+    assert validate(reference, {"a": "Hello %s\n", "b": "§a100%%", "extra": "x"})
+    assert validate(reference, {"a": "Hello %s\n", "b": ""})
+    real_reference = parse((ROOT / "en_us.json").read_bytes())
+    assert len(real_reference) == 950
+    assert validate(real_reference, dict(real_reference)) == []
+    print("Self-tests passed; English reference keys:", len(real_reference))
 
 def main():
     parser = argparse.ArgumentParser()
